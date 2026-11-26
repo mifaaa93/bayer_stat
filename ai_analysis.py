@@ -18,7 +18,7 @@ from settings import SERVICE_TIER, TIMEZONE
 log = logging.getLogger(__name__)
 
 
-_REASONING_LEVELS = {"minimal", "low", "medium", "high", "xhigh", "max"}
+_REASONING_LEVELS = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 _AUTO_REASONING_VALUES = {"", "auto", "adaptive", "automatic"}
 
 _COMPARISON_RE = re.compile(
@@ -61,6 +61,8 @@ def select_reasoning_effort(
     """Choose a reasoning level without spending an extra LLM request."""
     configured_value = (configured or "").strip().lower()
     if configured_value not in _AUTO_REASONING_VALUES:
+        if configured_value == "minimal":
+            return "none"
         if configured_value in _REASONING_LEVELS:
             return configured_value
         log.warning("Unknown reasoning effort %r; using adaptive routing",
@@ -256,6 +258,14 @@ LLM_RETRY_MAX_WAIT = 15.0
 def _llm_status(exc: BaseException) -> int | None:
     response = getattr(exc, "response", None)
     return getattr(response, "status_code", None)
+
+
+def _llm_error_body(exc: BaseException, limit: int = 1000) -> str:
+    response = getattr(exc, "response", None)
+    text = getattr(response, "text", None)
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    return " ".join(text.split())[:limit]
 
 
 def llm_transient_error(exc: BaseException) -> bool:
@@ -1873,17 +1883,22 @@ class Analyst:
         return messages
 
     def _request(self, messages, stream=False, tools=False, on_retry=None):
-        payload = {"model": self.model, "messages": messages, "temperature": 0.1}
+        payload = {"model": self.model, "messages": messages}
         if tools:
             payload.update({
                 "tools": self._tools(),
                 "tool_choice": "auto",
                 "parallel_tool_calls": True,
+                # gpt-5.6-sol on /v1/chat/completions rejects function tools
+                # unless reasoning is off.
+                "reasoning_effort": "none",
             })
+        elif self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        else:
+            payload["temperature"] = 0.1
         if stream:
             payload["stream"] = True
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
         if SERVICE_TIER:
             payload["service_tier"] = SERVICE_TIER
         attempts = 1 + LLM_RETRY_ATTEMPTS
@@ -1893,8 +1908,8 @@ class Analyst:
             log.info(
                 "LLM request model=%s tools=%s stream=%s reasoning=%s "
                 "messages=%s buyer_id=%s attempt=%s/%s",
-                self.model, tools, stream, self.reasoning_effort, len(messages),
-                self.buyer_id, attempt, attempts,
+                self.model, tools, stream, payload.get("reasoning_effort"),
+                len(messages), self.buyer_id, attempt, attempts,
             )
             try:
                 response = requests.post(
@@ -1909,8 +1924,9 @@ class Analyst:
                 if not llm_transient_error(exc) or attempt == attempts:
                     log.exception(
                         "LLM request failed model=%s tools=%s stream=%s "
-                        "elapsed=%.2fs attempt=%s/%s",
+                        "elapsed=%.2fs attempt=%s/%s body=%s",
                         self.model, tools, stream, elapsed, attempt, attempts,
+                        _llm_error_body(exc),
                     )
                     raise
                 wait = _llm_retry_wait(exc, attempt)
@@ -2045,16 +2061,10 @@ class Analyst:
                 self.buyer_id, time.monotonic() - started,
             )
             return NO_DATA_REPLY
-        if direct:
-            text = direct[:RICH_ANSWER_LIMIT]
-            log.info(
-                "Answer done mode=direct chars=%s elapsed=%.2fs preview=%r",
-                len(text), time.monotonic() - started, _preview(text),
-            )
-            return text
         if on_status:
             on_status("Формулирую ответ")
         text = (self._final(messages, on_retry=on_retry)[:RICH_ANSWER_LIMIT]
+                or direct[:RICH_ANSWER_LIMIT]
                 or "Нет ответа от модели.")
         log.info(
             "Answer done mode=nonstream chars=%s elapsed=%.2fs preview=%r",

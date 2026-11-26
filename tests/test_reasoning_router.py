@@ -21,6 +21,8 @@ def test_explicit_reasoning_setting_wins_over_router():
     assert select_reasoning_effort(
         "Почему просели старты и что делать?", "low"
     ) == "low"
+    assert select_reasoning_effort("Статистика за сегодня", "none") == "none"
+    assert select_reasoning_effort("Статистика за сегодня", "minimal") == "none"
 
 
 def test_unknown_setting_falls_back_to_adaptive_router():

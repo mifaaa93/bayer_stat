@@ -7,8 +7,8 @@ import requests
 import mysql_stats
 from ai_analysis import (
     CLARIFY_QUESTION, Analyst, LLM_RETRY_ATTEMPTS, TOOL_PROGRESS, TOOLS,
-    llm_transient_error, parse_date, report_checks, spend_gaps, summarize,
-    tg_show_chatter_block,
+    _llm_error_body, llm_transient_error, parse_date, report_checks,
+    spend_gaps, summarize, tg_show_chatter_block,
 )
 
 
@@ -471,7 +471,8 @@ def test_single_scope_cannot_select_or_compare_other_buyers(monkeypatch):
 
 
 def test_tool_request_enables_parallel_calls():
-    model = Analyst("5", "Buyer", "key", "model", "https://example.test/v1")
+    model = Analyst("5", "Buyer", "key", "model", "https://example.test/v1",
+                    reasoning_effort="low")
     response = Mock()
     response.raise_for_status.return_value = None
     response.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
@@ -479,6 +480,8 @@ def test_tool_request_enables_parallel_calls():
         model._request([{"role": "user", "content": "test"}], tools=True)
     payload = request.call_args.kwargs["json"]
     assert payload["parallel_tool_calls"] is True
+    assert payload["reasoning_effort"] == "none"
+    assert "temperature" not in payload
 
 
 def _http_error(status: int, retry_after: str | None = None):
@@ -518,6 +521,13 @@ def test_llm_request_does_not_retry_client_errors(monkeypatch):
     assert request.call_count == 1
     assert llm_transient_error(requests.Timeout()) is True
     assert llm_transient_error(requests.HTTPError("400")) is False
+
+
+def test_llm_error_body_reads_response_text():
+    error = requests.HTTPError("400")
+    error.response = Mock(text='{"error":{"message":"Function tools with reasoning_effort are not supported"}}')
+    assert "Function tools" in _llm_error_body(error)
+    assert _llm_error_body(requests.Timeout()) == ""
 
 
 def test_llm_request_gives_up_after_retries(monkeypatch):
@@ -653,6 +663,40 @@ def test_reasoning_effort_is_sent_in_payload():
         analyst._request([{"role": "user", "content": "hi"}], tools=False)
     payload = post.call_args.kwargs["json"]
     assert payload["reasoning_effort"] == "medium"
+    assert "temperature" not in payload
+
+
+def test_answer_with_data_uses_reasoned_final_call():
+    analyst = Analyst(
+        "5", "Buyer", "key", "model", "https://example.test/v1",
+        reasoning_effort="low",
+    )
+    first = Mock()
+    first.json.return_value = {
+        "choices": [{"message": {
+            "content": None,
+            "tool_calls": [{"id": "call-1", "function": {
+                "name": "get_overview", "arguments": "{}",
+            }}],
+        }}]
+    }
+    second = Mock()
+    second.json.return_value = {
+        "choices": [{"message": {"content": "черновик", "tool_calls": []}}]
+    }
+    final = Mock()
+    final.json.return_value = {
+        "choices": [{"message": {"content": "итоговый ответ"}}]
+    }
+    with patch.object(
+        analyst, "_request", side_effect=[first, second, final],
+    ) as request:
+        with patch.object(analyst, "call_tool", return_value={"has_data": True}):
+            assert analyst.answer_stream("креативы за октябрь") == "итоговый ответ"
+    assert request.call_count == 3
+    assert request.call_args_list[0].kwargs["tools"] is True
+    assert request.call_args_list[1].kwargs["tools"] is True
+    assert request.call_args_list[2].kwargs.get("tools", False) is False
 
 
 def test_final_answer_is_non_streaming():

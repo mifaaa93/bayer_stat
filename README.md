@@ -56,10 +56,12 @@ TRANSCRIPTION_QUEUE_SIZE=50
 поставьте `LOG_LEVEL=DEBUG`.
 
 `OPENAI_REASONING_EFFORT` передаётся в API как `reasoning_effort`
-(`minimal` / `low` / `medium` / `high`). Значение `auto` включает локальный
+(`none` / `low` / `medium` / `high`). Значение `auto` включает локальный
 детерминированный выбор уровня: простые запросы идут с `low`, сравнения и
 детализация — с `medium`, а поиск причин и рекомендации — с `high`.
 Явно заданный уровень отключает автоматический выбор.
+На раундах с function tools Chat Completions для `gpt-5.6-sol` принимает
+только `reasoning_effort=none`; выбранный уровень идёт в финальный ответ.
 
 Бот читает схему нужных таблиц через `information_schema` при первом запросе.
 Предполагаемые поля: `creos` — `date`, `creo_name`, `budget`, `id_traf`;
