@@ -547,10 +547,20 @@ def test_service_tier_is_forwarded_when_configured(monkeypatch):
     response = Mock()
     response.raise_for_status.return_value = None
     response.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
+    monkeypatch.setattr("ai_analysis.SERVICE_TIER", "priority")
+    with patch("ai_analysis.requests.post", return_value=response) as request:
+        model._request([{"role": "user", "content": "test"}])
+    assert request.call_args.kwargs["json"]["service_tier"] == "priority"
+
+
+def test_unsupported_service_tier_is_omitted(monkeypatch):
+    model = Analyst("5", "Buyer", "key", "model", "https://example.test/v1")
+    response = Mock()
+    response.raise_for_status.return_value = None
     monkeypatch.setattr("ai_analysis.SERVICE_TIER", "fast")
     with patch("ai_analysis.requests.post", return_value=response) as request:
         model._request([{"role": "user", "content": "test"}])
-    assert request.call_args.kwargs["json"]["service_tier"] == "fast"
+    assert "service_tier" not in request.call_args.kwargs["json"]
 
 
 def test_recent_group_conversation_is_included_without_unbounded_growth():

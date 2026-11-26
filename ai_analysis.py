@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 
 
 _REASONING_LEVELS = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+_SERVICE_TIERS = {"auto", "default", "flex", "priority"}
 _AUTO_REASONING_VALUES = {"", "auto", "adaptive", "automatic"}
 
 _COMPARISON_RE = re.compile(
@@ -258,6 +259,16 @@ LLM_RETRY_MAX_WAIT = 15.0
 def _llm_status(exc: BaseException) -> int | None:
     response = getattr(exc, "response", None)
     return getattr(response, "status_code", None)
+
+
+def _service_tier(value: str | None) -> str | None:
+    if not value:
+        return None
+    normalized = value.strip().lower()
+    if normalized in _SERVICE_TIERS:
+        return normalized
+    log.warning("Ignoring unsupported OPENAI_SERVICE_TIER=%r", value)
+    return None
 
 
 def _llm_error_body(exc: BaseException, limit: int = 1000) -> str:
@@ -1899,8 +1910,9 @@ class Analyst:
             payload["temperature"] = 0.1
         if stream:
             payload["stream"] = True
-        if SERVICE_TIER:
-            payload["service_tier"] = SERVICE_TIER
+        tier = _service_tier(SERVICE_TIER)
+        if tier:
+            payload["service_tier"] = tier
         attempts = 1 + LLM_RETRY_ATTEMPTS
         last_error: BaseException | None = None
         for attempt in range(1, attempts + 1):
