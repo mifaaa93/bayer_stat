@@ -7,8 +7,9 @@ from unittest.mock import Mock
 
 from db import bind_group, init_db, mark_report_sent, open_db, report_already_sent
 from scheduled_reports import (
-    KIND_WEEKLY, bound_report_targets, format_weekly_markdown, last_complete_week,
-    md_escape, next_weekly_run, previous_week, rule_advice, run_weekly,
+    KIND_WEEKLY, bound_report_targets, deliver_report, format_weekly_markdown,
+    last_complete_week, md_escape, next_weekly_run, previous_week, rule_advice,
+    run_weekly,
 )
 from settings import TIMEZONE
 
@@ -98,18 +99,32 @@ def test_format_weekly_markdown_keeps_bots_and_chatter_apart():
         {"title": "Ads", "topic_title": "General — вся группа"},
     ])
     assert "Недельный отчёт (тест)" in text
-    assert "NEW\\_Anastacia" in text
+    assert "NEW_Anastacia" in text
     assert "**Боты:**" in text
     assert "**Chatter:**" in text
     assert "реги 3" in text
     assert "старты: 15 → 20" in text
-    assert "C1\\_test" in text
-    assert "Проверь C1\\_test" in text
+    assert "C1_test" in text
+    assert "Проверь C1_test" in text
 
 
-def test_md_escape_covers_telegram_legacy_markers():
-    assert md_escape("a_b*c[d`e\\f") == r"a\_b\*c\[d\`e\\f"
+def test_md_escape_keeps_underscores_and_fences_markup():
+    assert md_escape("NEW_Anastacia") == "NEW_Anastacia"
+    assert md_escape("a*b[c\\d") == r"a\*b\[c\\d"
     assert md_escape(None) == ""
+
+
+def test_deliver_report_edits_stub_with_rich_markdown():
+    bot = Mock()
+    bot.send_message.return_value = SimpleNamespace(message_id=42)
+    deliver_report(bot, 480055341, "**Итог**\nNEW_Anastacia")
+    bot.send_message.assert_called_once()
+    kwargs = bot.edit_message_text.call_args
+    assert kwargs.args[0] is None
+    assert kwargs.args[1] == 480055341
+    assert kwargs.args[2] == 42
+    rich = kwargs.kwargs["rich_message"]
+    assert rich.markdown == "**Итог**\nNEW_Anastacia"
 
 
 def test_run_weekly_skips_already_sent_and_sends_once(monkeypatch):
@@ -155,7 +170,7 @@ def test_run_weekly_skips_already_sent_and_sends_once(monkeypatch):
         assert run_weekly(bot, force=False, chat_id=480055341) == 0
         assert run_weekly(bot, force=True, chat_id=480055341) == 1
         assert sent[0][0] == 480055341
-        assert "NEW\\_Anastacia" in sent[0][1]
+        assert "NEW_Anastacia" in sent[0][1]
         with closing(open_db(path)) as conn:
             assert report_already_sent(conn, KIND_WEEKLY, "5", str(first), str(last))
             mark_report_sent(conn, KIND_WEEKLY, "5", str(first), str(last))

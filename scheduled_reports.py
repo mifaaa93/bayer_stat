@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from typing import Any
+
+from telebot import types
 
 import mysql_stats
 from ai_analysis import Analyst, RICH_ANSWER_LIMIT
@@ -70,12 +74,11 @@ def next_weekly_run(now: datetime | None = None) -> datetime:
     return run
 
 
-# Telegram legacy Markdown: unmatched _ * ` [ in names breaks the whole message.
+# InputRichMessage markdown: keep underscores in names, fence * [ \ so they
+# cannot close **bold** or start a link.
 _MD_ESCAPE = str.maketrans({
     "\\": "\\\\",
-    "_": "\\_",
     "*": "\\*",
-    "`": "\\`",
     "[": "\\[",
 })
 
@@ -84,6 +87,12 @@ def md_escape(value: Any) -> str:
     if value is None:
         return ""
     return str(value).translate(_MD_ESCAPE)
+
+
+def _to_html(text: str) -> str:
+    escaped = html.escape(text, quote=False)
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+    return re.sub(r"^## (.+)$", r"<b>\1</b>", escaped, flags=re.MULTILINE)
 
 
 def _num(value: Any) -> str:
@@ -617,13 +626,34 @@ def llm_advice(analyst: Analyst, snapshot: dict, steps: list[str]) -> list[str]:
 
 
 def deliver_report(bot, chat_id: int, text: str) -> None:
-    for start in range(0, len(text), 4000):
-        chunk = text[start:start + 4000]
+    """Same rich markdown path as group answers: send a stub, then edit it."""
+    text = (text or "")[:RICH_ANSWER_LIMIT]
+    placeholder = None
+    try:
+        placeholder = bot.send_message(chat_id, "Формирую отчёт…")
+        bot.edit_message_text(
+            None, chat_id, placeholder.message_id,
+            rich_message=types.InputRichMessage(markdown=text),
+        )
+        return
+    except Exception:
+        log.warning("Rich weekly report failed, trying HTML", exc_info=True)
+    if placeholder is not None:
         try:
-            bot.send_message(chat_id, chunk, parse_mode="Markdown")
+            bot.edit_message_text(
+                _to_html(text), chat_id, placeholder.message_id, parse_mode="HTML",
+            )
+            return
         except Exception:
-            log.warning("Markdown weekly report failed, sending plain text", exc_info=True)
-            bot.send_message(chat_id, chunk, parse_mode=None)
+            log.warning("HTML weekly report edit failed, sending plain", exc_info=True)
+            try:
+                bot.edit_message_text(
+                    text[:4090], chat_id, placeholder.message_id, parse_mode=None,
+                )
+                return
+            except Exception:
+                log.warning("Plain weekly report edit failed", exc_info=True)
+    bot.send_message(chat_id, text[:4090], parse_mode=None)
 
 
 def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
