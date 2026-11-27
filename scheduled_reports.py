@@ -70,6 +70,22 @@ def next_weekly_run(now: datetime | None = None) -> datetime:
     return run
 
 
+# Telegram legacy Markdown: unmatched _ * ` [ in names breaks the whole message.
+_MD_ESCAPE = str.maketrans({
+    "\\": "\\\\",
+    "_": "\\_",
+    "*": "\\*",
+    "`": "\\`",
+    "[": "\\[",
+})
+
+
+def md_escape(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).translate(_MD_ESCAPE)
+
+
 def _num(value: Any) -> str:
     if value is None:
         return "нет данных"
@@ -420,7 +436,7 @@ def _render_creatives(title: str, pack: dict) -> list[str]:
         lines.append("- нет строк")
         return lines
     for row in rows[:8]:
-        bits = [row.get("creative_name") or "без имени"]
+        bits = [md_escape(row.get("creative_name") or "без имени")]
         if row.get("starts") is not None:
             bits.append(f"старты {_num(row.get('starts'))}")
         if row.get("spend") is not None:
@@ -439,7 +455,7 @@ def _render_anomalies(title: str, pack: dict) -> list[str]:
         return lines
     for item in changes[:6]:
         lines.append(
-            f"- {item.get('creative_name')}: {_num(item.get('before'))} → "
+            f"- {md_escape(item.get('creative_name'))}: {_num(item.get('before'))} → "
             f"{_num(item.get('after'))} ({_num(item.get('percent_change'))}%)"
         )
     return lines
@@ -450,12 +466,12 @@ def format_weekly_markdown(snapshot: dict, advice: list[str], groups: list[dict]
     previous = snapshot["previous"]
     group_bits = []
     for group in groups:
-        title = group.get("title") or str(group.get("chat_id"))
-        topic = group.get("topic_title") or ""
+        title = md_escape(group.get("title") or str(group.get("chat_id")))
+        topic = md_escape(group.get("topic_title") or "")
         group_bits.append(f"{title}" + (f" / {topic}" if topic else ""))
     lines = [
         "**Недельный отчёт (тест)**",
-        f"Байер: {snapshot['buyer_name']} (id {snapshot['buyer_id']})",
+        f"Байер: {md_escape(snapshot['buyer_name'])} (id {md_escape(snapshot['buyer_id'])})",
         f"Неделя: {period['from']} — {period['to']}",
         f"Сравнение: {previous['from']} — {previous['to']}",
     ]
@@ -467,7 +483,7 @@ def format_weekly_markdown(snapshot: dict, advice: list[str], groups: list[dict]
         if advice:
             lines.append("")
             lines.append("**Что делать дальше**")
-            lines.extend(f"- {item}" for item in advice)
+            lines.extend(f"- {md_escape(item)}" for item in advice)
         return "\n".join(lines)
 
     for label, current in _funnel_parts(snapshot.get("overview") or {}):
@@ -546,7 +562,8 @@ def format_weekly_markdown(snapshot: dict, advice: list[str], groups: list[dict]
             )
             for example in checks.get("duplicate_examples") or []:
                 checks_lines.append(
-                    f"  — {example.get('stat_date')} {example.get('creative_name')} "
+                    f"  — {md_escape(example.get('stat_date'))} "
+                    f"{md_escape(example.get('creative_name'))} "
                     f"оставлен {_num(example.get('spend_kept'))}"
                 )
         if checks.get("events_without_budget_rows"):
@@ -565,7 +582,7 @@ def format_weekly_markdown(snapshot: dict, advice: list[str], groups: list[dict]
         lines.append("- явных дублей и конфликтов budget нет")
     lines.append("")
     lines.append("**Что делать дальше**")
-    lines.extend(f"- {item}" for item in advice)
+    lines.extend(f"- {md_escape(item)}" for item in advice)
     text = "\n".join(lines).strip()
     return text[:RICH_ANSWER_LIMIT]
 

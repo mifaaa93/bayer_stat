@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from db import bind_group, init_db, mark_report_sent, open_db, report_already_sent
 from scheduled_reports import (
     KIND_WEEKLY, bound_report_targets, format_weekly_markdown, last_complete_week,
-    next_weekly_run, previous_week, rule_advice, run_weekly,
+    md_escape, next_weekly_run, previous_week, rule_advice, run_weekly,
 )
 from settings import TIMEZONE
 
@@ -89,21 +89,27 @@ def test_format_weekly_markdown_keeps_bots_and_chatter_apart():
             "chatter": {"chats": 6, "regs": 2, "ftd": 0},
         },
         "creatives_by_starts": {"rows": [
-            {"creative_name": "C1", "starts": 10, "spend": 4, "cost_starts": 0.4},
+            {"creative_name": "C1_test", "starts": 10, "spend": 4, "cost_starts": 0.4},
         ]},
         "creatives_by_cost": {"rows": []},
         "anomalies_starts": {"changes": []},
     }
-    text = format_weekly_markdown(snapshot, ["Проверь C1"], [
+    text = format_weekly_markdown(snapshot, ["Проверь C1_test"], [
         {"title": "Ads", "topic_title": "General — вся группа"},
     ])
     assert "Недельный отчёт (тест)" in text
-    assert "NEW_Anastacia" in text
+    assert "NEW\\_Anastacia" in text
     assert "**Боты:**" in text
     assert "**Chatter:**" in text
     assert "реги 3" in text
     assert "старты: 15 → 20" in text
-    assert "Проверь C1" in text
+    assert "C1\\_test" in text
+    assert "Проверь C1\\_test" in text
+
+
+def test_md_escape_covers_telegram_legacy_markers():
+    assert md_escape("a_b*c[d`e\\f") == r"a\_b\*c\[d\`e\\f"
+    assert md_escape(None) == ""
 
 
 def test_run_weekly_skips_already_sent_and_sends_once(monkeypatch):
@@ -149,7 +155,7 @@ def test_run_weekly_skips_already_sent_and_sends_once(monkeypatch):
         assert run_weekly(bot, force=False, chat_id=480055341) == 0
         assert run_weekly(bot, force=True, chat_id=480055341) == 1
         assert sent[0][0] == 480055341
-        assert "NEW_Anastacia" in sent[0][1]
+        assert "NEW\\_Anastacia" in sent[0][1]
         with closing(open_db(path)) as conn:
             assert report_already_sent(conn, KIND_WEEKLY, "5", str(first), str(last))
             mark_report_sent(conn, KIND_WEEKLY, "5", str(first), str(last))
