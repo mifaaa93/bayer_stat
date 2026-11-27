@@ -63,6 +63,12 @@ TRANSCRIPTION_QUEUE_SIZE=50
 На раундах с function tools Chat Completions для `gpt-5.6-sol` принимает
 только `reasoning_effort=none`; выбранный уровень идёт в финальный ответ.
 
+По понедельникам в `WEEKLY_REPORT_HOUR` (по умолчанию 11:00 UTC+2) бот
+собирает недельный отчёт по каждому привязанному байеру: снимок из MySQL,
+затем короткий блок рекомендаций. Пока отчёты уходят в личку
+`SCHEDULED_REPORT_CHAT_ID` (тест, не в группы). Ручной запуск в админке:
+`/weekly_report`.
+
 Бот читает схему нужных таблиц через `information_schema` при первом запросе.
 Предполагаемые поля: `creos` — `date`, `creo_name`, `budget`, `id_traf`;
 `buyer_stats_today_start_sub` — `date`, `creo_name`, `count_start`,

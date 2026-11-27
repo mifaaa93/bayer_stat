@@ -47,6 +47,14 @@ def init_db(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_group_messages_context
             ON group_messages(chat_id, thread_id, message_id);
+        CREATE TABLE IF NOT EXISTS scheduled_report_sends (
+            kind TEXT NOT NULL,
+            buyer_id TEXT NOT NULL,
+            period_from TEXT NOT NULL,
+            period_to TEXT NOT NULL,
+            sent_at_utc TEXT NOT NULL,
+            PRIMARY KEY (kind, buyer_id, period_from, period_to)
+        );
         """
     )
     columns = {
@@ -105,6 +113,41 @@ def list_groups(conn: sqlite3.Connection, page: int, page_size: int = 10) -> lis
             (page_size, max(0, page) * page_size),
         )
     ]
+
+
+def list_all_groups(conn: sqlite3.Connection) -> list[dict]:
+    return [
+        dict(row)
+        for row in conn.execute(
+            "SELECT * FROM group_bindings ORDER BY added_at_utc DESC, chat_id DESC"
+        )
+    ]
+
+
+def report_already_sent(
+    conn: sqlite3.Connection, kind: str, buyer_id: str,
+    period_from: str, period_to: str,
+) -> bool:
+    row = conn.execute(
+        """SELECT 1 FROM scheduled_report_sends
+           WHERE kind=? AND buyer_id=? AND period_from=? AND period_to=?""",
+        (kind, buyer_id, period_from, period_to),
+    ).fetchone()
+    return row is not None
+
+
+def mark_report_sent(
+    conn: sqlite3.Connection, kind: str, buyer_id: str,
+    period_from: str, period_to: str,
+) -> None:
+    with conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO scheduled_report_sends(
+                   kind, buyer_id, period_from, period_to, sent_at_utc
+               ) VALUES(?,?,?,?,?)""",
+            (kind, buyer_id, period_from, period_to,
+             datetime.now(timezone.utc).isoformat()),
+        )
 
 
 def bind_group(conn: sqlite3.Connection, chat_id: int, title: str,

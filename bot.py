@@ -27,6 +27,7 @@ from db import (
     list_groups, load_group_context, observed_topics, open_db,
     record_group_message, remember_topic, remove_group, update_group_topic,
 )
+from scheduled_reports import run_weekly, start_weekly_scheduler
 from settings import DATABASE, REASONING_EFFORT, configure_logging, admin_ids
 from settings import (
     FFMPEG_BIN,
@@ -345,9 +346,35 @@ def start(message):
     bot.send_message(
         message.chat.id, "Панель управления группами.\n"
         "Добавление: выберите группу, затем Павла, Новую Анастасию или всех байеров.\n"
-        "Бот должен состоять в группе, чтобы отвечать на вопросы.",
+        "Бот должен состоять в группе, чтобы отвечать на вопросы.\n"
+        "Недельный отчёт (тест в эту личку): /weekly_report",
         reply_markup=main_keyboard(),
     )
+
+
+@bot.message_handler(commands=["weekly_report"])
+def weekly_report_command(message):
+    if not admin_private(message):
+        return
+    log.info("Admin weekly report user_id=%s", message.from_user.id)
+    bot.send_message(message.chat.id, "Собираю недельные отчёты…")
+
+    def worker():
+        try:
+            count = run_weekly(bot, force=True, chat_id=message.chat.id)
+            bot.send_message(
+                message.chat.id,
+                f"Готово. Отчётов: {count}.",
+                reply_markup=main_keyboard(),
+            )
+        except Exception:
+            log.exception("Manual weekly report failed user_id=%s", message.from_user.id)
+            bot.send_message(
+                message.chat.id, "Не удалось собрать недельный отчёт.",
+                reply_markup=main_keyboard(),
+            )
+
+    threading.Thread(target=worker, daemon=True, name="weekly-report-manual").start()
 
 
 @bot.message_handler(commands=["reset"])
@@ -1217,6 +1244,7 @@ def main():
     with closing(open_db(DATABASE)) as conn:
         init_db(conn)
     start_transcription_worker()
+    start_weekly_scheduler(bot)
     log.info("Starting Telegram analytics bot database=%s", DATABASE)
     bot.infinity_polling(skip_pending=True, allowed_updates=["message", "callback_query"],
                          timeout=30, long_polling_timeout=30)

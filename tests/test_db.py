@@ -15,7 +15,10 @@ def test_group_crud_history_and_pagination():
             init_db(conn)
             assert set(row[0] for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
-            )) == {"group_bindings", "group_messages", "observed_topics"}
+            )) == {
+                "group_bindings", "group_messages", "observed_topics",
+                "scheduled_report_sends",
+            }
             for i in range(23):
                 bind_group(conn, -1000 - i, f"Group {i}", None, "5", "Buyer")
             assert count_groups(conn) == 23

@@ -20,6 +20,8 @@ FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
 TRANSCRIPTION_QUEUE_SIZE = max(1, int(os.getenv("TRANSCRIPTION_QUEUE_SIZE", "50")))
 TRANSCRIPTION_WORKERS = max(1, int(os.getenv("TRANSCRIPTION_WORKERS", "2")))
 TIMEZONE = timezone(timedelta(hours=2))
+WEEKLY_REPORT_HOUR = max(0, min(23, int(os.getenv("WEEKLY_REPORT_HOUR", "11"))))
+SCHEDULED_REPORT_CHAT_ID = int(os.getenv("SCHEDULED_REPORT_CHAT_ID", "480055341"))
 
 _LOGGING_CONFIGURED = False
 
