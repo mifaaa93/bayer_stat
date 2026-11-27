@@ -1831,7 +1831,7 @@ class Analyst:
             items = [hide_daily_cost(item) for item in items]
         if name == "list_creatives":
             minimum = max(0, int(args.get("min_starts") or 0))
-            items = [item for item in items if item["starts"] >= minimum]
+            items = [item for item in items if (item.get("starts") or 0) >= minimum]
         sort = args.get("sort_by", "starts" if name == "list_creatives" else "spend")
         if sort not in SORT_FIELDS:
             return {"error": "Неизвестная метрика сортировки"}

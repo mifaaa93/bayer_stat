@@ -11,8 +11,6 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from telebot import types
-
 import mysql_stats
 from ai_analysis import Analyst, RICH_ANSWER_LIMIT
 from db import (
@@ -602,16 +600,13 @@ def llm_advice(analyst: Analyst, snapshot: dict, steps: list[str]) -> list[str]:
 
 
 def deliver_report(bot, chat_id: int, text: str) -> None:
-    try:
-        bot.send_message(
-            chat_id, None,
-            rich_message=types.InputRichMessage(markdown=text),
-        )
-        return
-    except Exception:
-        log.warning("Rich weekly report failed, sending plain text", exc_info=True)
     for start in range(0, len(text), 4000):
-        bot.send_message(chat_id, text[start:start + 4000], parse_mode=None)
+        chunk = text[start:start + 4000]
+        try:
+            bot.send_message(chat_id, chunk, parse_mode="Markdown")
+        except Exception:
+            log.warning("Markdown weekly report failed, sending plain text", exc_info=True)
+            bot.send_message(chat_id, chunk, parse_mode=None)
 
 
 def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
