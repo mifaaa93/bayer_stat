@@ -18,7 +18,8 @@ from telebot import types
 import mysql_stats
 from ai_analysis import Analyst, RICH_ANSWER_LIMIT
 from db import (
-    init_db, list_all_groups, mark_report_sent, open_db, report_already_sent,
+    init_db, list_all_groups, mark_report_sent, open_db, record_group_message,
+    report_already_sent,
 )
 from settings import (
     DATABASE, SCHEDULED_REPORT_CHAT_ID, TIMEZONE, WEEKLY_REPORT_HOUR,
@@ -27,6 +28,7 @@ from settings import (
 log = logging.getLogger("scheduled-reports")
 
 KIND_WEEKLY = "weekly"
+REPORT_CONTEXT_LIMIT = 8000
 _CREATIVE_FIELDS = (
     "creative_name", "starts", "subs", "spend", "regs", "ftd",
     "cost_starts", "cost_subs", "spend_incomplete",
@@ -262,6 +264,18 @@ def bound_report_targets(groups: list[dict]) -> list[dict]:
     return list(targets.values())
 
 
+def unique_group_destinations(groups: list[dict]) -> list[dict]:
+    seen: set[tuple] = set()
+    result = []
+    for group in groups:
+        key = (group.get("chat_id"), group.get("topic_id"))
+        if key in seen or group.get("chat_id") is None:
+            continue
+        seen.add(key)
+        result.append(group)
+    return result
+
+
 def _make_analyst(buyer_id: str, buyer_name: str) -> Analyst:
     analyst = Analyst(
         buyer_id, buyer_name,
@@ -479,7 +493,7 @@ def format_weekly_markdown(snapshot: dict, advice: list[str], groups: list[dict]
         topic = md_escape(group.get("topic_title") or "")
         group_bits.append(f"{title}" + (f" / {topic}" if topic else ""))
     lines = [
-        "**Недельный отчёт (тест)**",
+        "**Недельный отчёт**",
         f"Байер: {md_escape(snapshot['buyer_name'])} (id {md_escape(snapshot['buyer_id'])})",
         f"Неделя: {period['from']} — {period['to']}",
         f"Сравнение: {previous['from']} — {previous['to']}",
@@ -625,17 +639,21 @@ def llm_advice(analyst: Analyst, snapshot: dict, steps: list[str]) -> list[str]:
     return bullets[:8] or steps
 
 
-def deliver_report(bot, chat_id: int, text: str) -> None:
+def deliver_report(bot, chat_id: int, text: str,
+                   thread_id: int | None = None) -> int | None:
     """Same rich markdown path as group answers: send a stub, then edit it."""
     text = (text or "")[:RICH_ANSWER_LIMIT]
+    send_kwargs = {}
+    if thread_id is not None and int(thread_id) > 1:
+        send_kwargs["message_thread_id"] = int(thread_id)
     placeholder = None
     try:
-        placeholder = bot.send_message(chat_id, "Формирую отчёт…")
+        placeholder = bot.send_message(chat_id, "Формирую отчёт…", **send_kwargs)
         bot.edit_message_text(
             None, chat_id, placeholder.message_id,
             rich_message=types.InputRichMessage(markdown=text),
         )
-        return
+        return placeholder.message_id
     except Exception:
         log.warning("Rich weekly report failed, trying HTML", exc_info=True)
     if placeholder is not None:
@@ -643,33 +661,67 @@ def deliver_report(bot, chat_id: int, text: str) -> None:
             bot.edit_message_text(
                 _to_html(text), chat_id, placeholder.message_id, parse_mode="HTML",
             )
-            return
+            return placeholder.message_id
         except Exception:
             log.warning("HTML weekly report edit failed, sending plain", exc_info=True)
             try:
                 bot.edit_message_text(
                     text[:4090], chat_id, placeholder.message_id, parse_mode=None,
                 )
-                return
+                return placeholder.message_id
             except Exception:
                 log.warning("Plain weekly report edit failed", exc_info=True)
-    bot.send_message(chat_id, text[:4090], parse_mode=None)
+    sent = bot.send_message(chat_id, text[:4090], parse_mode=None, **send_kwargs)
+    return getattr(sent, "message_id", None)
+
+
+def _record_report(chat_id: int, message_id: int | None,
+                   thread_id: int | None, text: str) -> None:
+    if not message_id:
+        return
+    with closing(open_db(DATABASE)) as conn:
+        record_group_message(
+            conn, chat_id, message_id, thread_id or 1,
+            "assistant", "bot", text, content_limit=REPORT_CONTEXT_LIMIT,
+        )
+
+
+def _send_to_groups(bot, groups: list[dict], text: str) -> int:
+    delivered = 0
+    for group in unique_group_destinations(groups):
+        chat_id = int(group["chat_id"])
+        thread_id = group.get("topic_id")
+        try:
+            message_id = deliver_report(bot, chat_id, text, thread_id=thread_id)
+            _record_report(chat_id, message_id, thread_id, text)
+            delivered += 1
+            log.info(
+                "Weekly report posted chat_id=%s topic_id=%s message_id=%s",
+                chat_id, thread_id, message_id,
+            )
+        except Exception:
+            log.exception(
+                "Weekly report delivery failed chat_id=%s topic_id=%s",
+                chat_id, thread_id,
+            )
+    return delivered
 
 
 def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
     first, last = last_complete_week()
     prev_first, prev_last = previous_week(first)
-    dest = chat_id or SCHEDULED_REPORT_CHAT_ID
+    preview_id = chat_id
     with closing(open_db(DATABASE)) as conn:
         init_db(conn)
         groups = list_all_groups(conn)
     targets = bound_report_targets(groups)
     sent = 0
     log.info(
-        "Weekly report start targets=%s period=%s..%s dest=%s force=%s",
-        len(targets), first, last, dest, force,
+        "Weekly report start targets=%s period=%s..%s preview=%s force=%s",
+        len(targets), first, last, preview_id, force,
     )
     if not targets:
+        dest = preview_id or SCHEDULED_REPORT_CHAT_ID
         deliver_report(
             bot, dest,
             "Недельный отчёт: нет привязанных групп, слать нечего.",
@@ -677,6 +729,7 @@ def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
         return 0
     for target in targets:
         buyer_id = target["buyer_id"]
+        destinations = unique_group_destinations(target["groups"])
         with closing(open_db(DATABASE)) as conn:
             if not force and report_already_sent(
                 conn, KIND_WEEKLY, buyer_id, str(first), str(last),
@@ -694,7 +747,7 @@ def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
                     "chat_id": group.get("chat_id"),
                     "topic_title": group.get("topic_title"),
                 }
-                for group in target["groups"]
+                for group in destinations
             ]
             steps = rule_advice(snapshot)
             try:
@@ -702,14 +755,24 @@ def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
             except Exception:
                 log.exception("Weekly LLM advice failed buyer_id=%s", buyer_id)
                 advice = steps
-            text = format_weekly_markdown(snapshot, advice, target["groups"])
-            deliver_report(bot, dest, text)
+            text = format_weekly_markdown(snapshot, advice, destinations)
+            posted = _send_to_groups(bot, destinations, text)
+            if preview_id and all(int(group["chat_id"]) != int(preview_id)
+                                  for group in destinations):
+                try:
+                    deliver_report(bot, preview_id, text)
+                except Exception:
+                    log.exception("Weekly preview delivery failed chat_id=%s", preview_id)
             with closing(open_db(DATABASE)) as conn:
                 mark_report_sent(conn, KIND_WEEKLY, buyer_id, str(first), str(last))
-            sent += 1
-            log.info("Weekly report sent buyer_id=%s chars=%s", buyer_id, len(text))
+            sent += posted
+            log.info(
+                "Weekly report ready buyer_id=%s chars=%s groups=%s",
+                buyer_id, len(text), posted,
+            )
         except Exception:
             log.exception("Weekly report failed buyer_id=%s", buyer_id)
+            dest = preview_id or SCHEDULED_REPORT_CHAT_ID
             try:
                 deliver_report(
                     bot, dest,

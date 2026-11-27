@@ -1885,7 +1885,12 @@ class Analyst:
                     ),
                 })
         messages.extend(
-            {"role": item["role"], "content": item["content"][:1200]}
+            {
+                "role": item["role"],
+                "content": item["content"][
+                    :4000 if item.get("role") == "assistant" else 1200
+                ],
+            }
             for item in (history or [])[-30:]
             if item.get("role") in {"user", "assistant"} and item.get("content")
         )

@@ -240,10 +240,12 @@ def forget_topic(conn: sqlite3.Connection, chat_id: int, thread_id: int) -> None
 def record_group_message(
     conn: sqlite3.Connection, chat_id: int, message_id: int,
     thread_id: int | None, role: str, author: str, content: str,
+    content_limit: int = 1200,
 ) -> None:
     if role not in ("user", "assistant"):
         raise ValueError("Unknown group message role")
     now = datetime.now(timezone.utc)
+    limit = max(1, min(int(content_limit), 16000))
     with conn:
         binding = get_group(conn, chat_id)
         if binding is None or (
@@ -256,7 +258,7 @@ def record_group_message(
                    chat_id,message_id,thread_id,role,author,content,created_at_utc
                ) VALUES(?,?,?,?,?,?,?)""",
             (chat_id, message_id, thread_id, role, author[:80],
-             content[:1200], now.isoformat()),
+             content[:limit], now.isoformat()),
         )
         conn.execute(
             """DELETE FROM group_messages WHERE chat_id=? AND message_id NOT IN (
