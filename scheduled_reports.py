@@ -484,23 +484,16 @@ def _render_anomalies(title: str, pack: dict) -> list[str]:
     return lines
 
 
-def format_weekly_markdown(snapshot: dict, advice: list[str], groups: list[dict]) -> str:
+def format_weekly_markdown(snapshot: dict, advice: list[str]) -> str:
     period = snapshot["period"]
     previous = snapshot["previous"]
-    group_bits = []
-    for group in groups:
-        title = md_escape(group.get("title") or str(group.get("chat_id")))
-        topic = md_escape(group.get("topic_title") or "")
-        group_bits.append(f"{title}" + (f" / {topic}" if topic else ""))
     lines = [
         "**Недельный отчёт**",
         f"Байер: {md_escape(snapshot['buyer_name'])} (id {md_escape(snapshot['buyer_id'])})",
         f"Неделя: {period['from']} — {period['to']}",
         f"Сравнение: {previous['from']} — {previous['to']}",
+        "",
     ]
-    if group_bits:
-        lines.append("Группы: " + "; ".join(group_bits))
-    lines.append("")
     if not snapshot.get("has_data"):
         lines.append("За эту неделю статистики нет.")
         if advice:
@@ -741,21 +734,13 @@ def run_weekly(bot, force: bool = False, chat_id: int | None = None) -> int:
             snapshot = build_weekly_snapshot(
                 analyst, first, last, prev_first, prev_last,
             )
-            snapshot["groups"] = [
-                {
-                    "title": group.get("title"),
-                    "chat_id": group.get("chat_id"),
-                    "topic_title": group.get("topic_title"),
-                }
-                for group in destinations
-            ]
             steps = rule_advice(snapshot)
             try:
                 advice = llm_advice(analyst, snapshot, steps)
             except Exception:
                 log.exception("Weekly LLM advice failed buyer_id=%s", buyer_id)
                 advice = steps
-            text = format_weekly_markdown(snapshot, advice, destinations)
+            text = format_weekly_markdown(snapshot, advice)
             posted = _send_to_groups(bot, destinations, text)
             if preview_id and all(int(group["chat_id"]) != int(preview_id)
                                   for group in destinations):

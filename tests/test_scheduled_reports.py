@@ -98,11 +98,11 @@ def test_format_weekly_markdown_keeps_bots_and_chatter_apart():
         "creatives_by_cost": {"rows": []},
         "anomalies_starts": {"changes": []},
     }
-    text = format_weekly_markdown(snapshot, ["Проверь C1_test"], [
-        {"title": "Ads", "topic_title": "General — вся группа"},
-    ])
+    text = format_weekly_markdown(snapshot, ["Проверь C1_test"])
     assert "Недельный отчёт" in text
     assert "NEW_Anastacia" in text
+    assert "Группы:" not in text
+    assert "Ads" not in text
     assert "**Боты:**" in text
     assert "**Chatter:**" in text
     assert "реги 3" in text
